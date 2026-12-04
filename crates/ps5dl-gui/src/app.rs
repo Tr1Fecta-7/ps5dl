@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::{
     button::ButtonVariant,
+    h_flex,
     input::{InputEvent, InputState},
     notification::Notification,
     slider::{SliderEvent, SliderState},
@@ -81,6 +82,32 @@ pub struct Ps5dlApp {
     pill_open: bool,
 
     _subscriptions: Vec<Subscription>,
+}
+
+/// A toast with its icon lined up with the first line of the message. (The
+/// built-in ones pin the icon 18px from the top, which sits low on one line.)
+fn toast(icon: IconName, color: Hsla, msg: SharedString) -> Notification {
+    Notification::new().content(move |_, _, _| {
+        h_flex()
+            .items_start()
+            .gap_3()
+            .child(
+                Icon::new(icon.clone())
+                    .flex_none()
+                    .size(px(16.))
+                    .mt(px(2.))
+                    .text_color(color),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(13.5))
+                    .line_height(px(20.))
+                    .child(msg.clone()),
+            )
+            .into_any_element()
+    })
 }
 
 fn input(
@@ -300,17 +327,23 @@ impl Ps5dlApp {
     }
 
     fn notify_ok(&self, msg: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-        window.push_notification(Notification::success(msg), cx);
+        let color = crate::theme::palette(cx).ok;
+        window.push_notification(toast(IconName::CircleCheck, color, msg.into()), cx);
     }
 
     /// A failed action: stays until dismissed.
     fn notify_err(&self, msg: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-        window.push_notification(Notification::error(msg).autohide(false), cx);
+        let color = crate::theme::palette(cx).bad;
+        window.push_notification(
+            toast(IconName::CircleX, color, msg.into()).autohide(false),
+            cx,
+        );
     }
 
     /// A small slip (empty clipboard, bad input): goes away by itself.
     fn notify_hint(&self, msg: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-        window.push_notification(Notification::warning(msg), cx);
+        let color = crate::theme::palette(cx).warn;
+        window.push_notification(toast(IconName::TriangleAlert, color, msg.into()), cx);
     }
 
     // ------------------------------------------------------- connection --

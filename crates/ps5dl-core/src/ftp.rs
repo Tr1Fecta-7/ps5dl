@@ -43,6 +43,12 @@ impl FtpError {
     pub fn is_permanent(&self) -> bool {
         matches!(self, FtpError::Permanent(_))
     }
+
+    /// Worth reconnecting and trying again: a dropped connection or a 4xx.
+    /// An unexpected reply is not; the command may already have worked.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, FtpError::Io(_) | FtpError::Temporary(_))
+    }
 }
 
 pub type FtpResult<T> = Result<T, FtpError>;
@@ -135,6 +141,17 @@ impl Ftp {
         self.read_reply()
     }
 
+    /// A command that finishes with any 2xx reply. Servers differ here:
+    /// ftpsrv on the PS5 answers RNTO and DELE with 226, most others with 250.
+    fn cmd_done(&mut self, line: &str) -> FtpResult<(u32, String)> {
+        let (code, text) = self.cmd(line)?;
+        if (200..300).contains(&code) {
+            Ok((code, text))
+        } else {
+            Err(Self::classify(code, text))
+        }
+    }
+
     fn cmd_expect(&mut self, line: &str, ok: &[u32]) -> FtpResult<(u32, String)> {
         let (code, text) = self.cmd(line)?;
         if ok.contains(&code) {
@@ -186,23 +203,23 @@ impl Ftp {
     }
 
     pub fn dele(&mut self, path: &str) -> FtpResult<()> {
-        self.cmd_expect(&format!("DELE {path}"), &[200, 250])?;
+        self.cmd_done(&format!("DELE {path}"))?;
         Ok(())
     }
 
     pub fn rename(&mut self, from: &str, to: &str) -> FtpResult<()> {
         self.cmd_expect(&format!("RNFR {from}"), &[350])?;
-        self.cmd_expect(&format!("RNTO {to}"), &[200, 250])?;
+        self.cmd_done(&format!("RNTO {to}"))?;
         Ok(())
     }
 
     pub fn mkd(&mut self, path: &str) -> FtpResult<()> {
-        self.cmd_expect(&format!("MKD {path}"), &[250, 257])?;
+        self.cmd_done(&format!("MKD {path}"))?;
         Ok(())
     }
 
     pub fn cwd(&mut self, path: &str) -> FtpResult<()> {
-        self.cmd_expect(&format!("CWD {path}"), &[200, 250])?;
+        self.cmd_done(&format!("CWD {path}"))?;
         Ok(())
     }
 
@@ -311,6 +328,35 @@ fn parse_epsv(text: &str) -> FtpResult<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ftpsrv on the PS5 confirms RNTO and DELE with 226, not 250.
+    #[test]
+    fn any_2xx_finishes_a_command() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut w = s;
+            w.write_all(b"220 ready\r\n").unwrap();
+            for reply in [
+                "230 ok",
+                "200 type",
+                "350 Awaiting new name",
+                "226 Path renamed",
+                "226 File deleted",
+            ] {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                w.write_all(format!("{reply}\r\n").as_bytes()).unwrap();
+            }
+        });
+        let mut ftp = Ftp::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+        ftp.rename("/a.tmp", "/a").unwrap();
+        ftp.dele("/a").unwrap();
+        server.join().unwrap();
+    }
 
     #[test]
     fn pasv() {

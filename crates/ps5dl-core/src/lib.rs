@@ -340,7 +340,13 @@ impl Ps5 {
             let r = self.conn().and_then(&mut f);
             match r {
                 Ok(v) => return Ok(v),
-                Err(e) if e.is_permanent() => return Err(Error::Ftp(e)),
+                Err(e) if !e.is_transient() => {
+                    if !e.is_permanent() {
+                        // An odd reply: the connection's state is unknown.
+                        self.ftp = None;
+                    }
+                    return Err(Error::Ftp(e));
+                }
                 Err(e) => {
                     self.ftp = None;
                     attempt += 1;

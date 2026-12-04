@@ -676,14 +676,16 @@ impl Ps5dlApp {
                                     .child(
                                         div()
                                             .text_size(px(16.))
+                                            .line_height(px(20.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .truncate()
                                             .child(name),
                                     )
                                     .child(
                                         div()
-                                            .mt(px(2.))
+                                            .mt(px(1.))
                                             .text_size(px(12.5))
+                                            .line_height(px(17.))
                                             .text_color(p.text2)
                                             .truncate()
                                             .child(subtitle),
@@ -862,13 +864,15 @@ impl Ps5dlApp {
                             .child(
                                 div()
                                     .text_size(px(15.))
+                                    .line_height(px(19.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title),
                             )
                             .child(
                                 div()
-                                    .mt(px(2.))
+                                    .mt(px(1.))
                                     .text_size(px(12.5))
+                                    .line_height(px(17.))
                                     .text_color(p.text2)
                                     .child(sub),
                             ),
