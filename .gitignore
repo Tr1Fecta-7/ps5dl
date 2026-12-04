@@ -1,0 +1,14 @@
+third_party/
+ps5dl-native
+ps5dl-native.dSYM/
+*.o
+__pycache__/
+.DS_Store
+# your links - never commit these, they contain download tokens
+request.txt
+game*.txt
+fresh*.txt
+
+# Rust build output
+/target/
+/dist/

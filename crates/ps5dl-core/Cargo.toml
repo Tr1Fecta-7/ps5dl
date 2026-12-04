@@ -1,0 +1,8 @@
+[package]
+name = "ps5dl-core"
+description = "Talks to the ps5dl payload on a PS5 over FTP: queue, status, control."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

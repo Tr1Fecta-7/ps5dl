@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ps5dl
+GenericName=PS5 download queue
+Comment=Queue downloads that your jailbroken PS5 fetches by itself
+Exec=ps5dl-gui
+Icon=ps5dl
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+StartupWMClass=ps5dl
