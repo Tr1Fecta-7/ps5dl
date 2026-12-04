@@ -593,7 +593,9 @@ impl Ps5dlApp {
         };
         let conns = plural(s.connections, "connection", "connections");
         let subtitle = match s.state.as_str() {
-            "expired" if s.connections > 0 => format!(
+            // `connections` is the setting, not a live count: only claim they're
+            // still going while bytes are actually arriving.
+            "expired" if s.connections > 0 && s.speed > 0. => format!(
                 "Link expired · {} still downloading",
                 plural(s.connections, "open connection", "open connections")
             ),
