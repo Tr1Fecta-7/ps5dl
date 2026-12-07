@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2F4F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0E17" media="(prefers-color-scheme: dark)">
+<title>ps5dl</title>
+<style>
+:root {
+  --canvas: #F2F4F8; --card: #FFFFFF; --hero-top: #FFFFFF; --hero-bottom: #F5F9FF;
+  --well: #F4F6FA; --hover: #EEF3FC; --border: #DCE2EE; --hero-border: rgba(47,123,255,.32);
+  --text1: #0D1017; --text2: #434E63; --text3: #6B778E; --brand: #2F6BFF; --on-brand: #FFFFFF;
+  --track: #E3EAF6; --fill-from: #1D6BFF; --fill-to: #7CC4FF;
+  --ok: #15803D; --ok-bg: rgba(22,163,74,.10); --warn: #B45309; --warn-bg: rgba(217,119,6,.10);
+  --bad: #B91C1C; --bad-bg: rgba(220,38,38,.09); --info: #1D4ED8; --info-bg: rgba(37,99,235,.09);
+  --neutral-bg: rgba(67,78,99,.10); --amber-from: #D97706; --amber-to: #FCD34D;
+  --shadow: 0 1px 2px rgba(13,16,23,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0B0E17; --card: #121726; --hero-top: #161D30; --hero-bottom: #121726;
+    --well: #0D111D; --hover: #1A2236; --border: #222B42; --hero-border: rgba(47,123,255,.32);
+    --text1: #F3F6FC; --text2: #A5B2CC; --text3: #6E7C99; --brand: #4D95FF; --on-brand: #FFFFFF;
+    --track: #1C253B;
+    --ok: #4ADE80; --ok-bg: rgba(34,197,94,.13); --warn: #FBBF24; --warn-bg: rgba(245,158,11,.13);
+    --bad: #F87171; --bad-bg: rgba(239,68,68,.13); --info: #7CB4FF; --info-bg: rgba(59,130,255,.14);
+    --neutral-bg: rgba(165,178,204,.14);
+    --shadow: 0 1px 2px rgba(0,0,0,.25);
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--canvas); color: var(--text1);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap {
+  max-width: 560px; margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+           max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.num { font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+
+header { display: flex; align-items: center; justify-content: space-between; height: 40px; }
+.logo { height: 22px; width: auto; display: block; }
+.logo .ps5 { fill: var(--text1); }
+.logo .dl { fill: var(--brand); }
+.conn { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text2); }
+.conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--text3); }
+.conn.on i { background: var(--ok); }
+.conn.off i { background: var(--bad); }
+
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow); padding: 16px; margin-top: 12px;
+}
+.hero { border-color: var(--hero-border); background: linear-gradient(var(--hero-top), var(--hero-bottom)); }
+h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.count { color: var(--text3); font-weight: 500; margin-left: 4px; }
+
+.now-head { display: flex; align-items: flex-start; gap: 12px; }
+.grow { flex: 1; min-width: 0; }
+.title { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.sub { font-size: 13px; color: var(--text2); margin-top: 2px; overflow-wrap: anywhere; }
+.bar { height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; margin-top: 14px; }
+.bar i { display: block; height: 100%; width: 0; border-radius: inherit;
+  background: linear-gradient(90deg, var(--fill-from), var(--fill-to)); transition: width .6s ease; }
+.bar.amber i { background: linear-gradient(90deg, var(--amber-from), var(--amber-to)); }
+.stats { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px;
+  font-size: 13px; color: var(--text2); white-space: nowrap; }
+.actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+
+.chip { flex: none; font-size: 12px; font-weight: 600; line-height: 1; padding: 5px 8px;
+  border-radius: 99px; white-space: nowrap; color: var(--text2); background: var(--neutral-bg); }
+.chip.info { color: var(--info); background: var(--info-bg); }
+.chip.ok { color: var(--ok); background: var(--ok-bg); }
+.chip.warn { color: var(--warn); background: var(--warn-bg); }
+.chip.bad { color: var(--bad); background: var(--bad-bg); }
+
+button {
+  font: inherit; font-size: 14px; font-weight: 600; height: 40px; padding: 0 14px;
+  border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text1);
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  -webkit-tap-highlight-color: transparent;
+}
+button:active { background: var(--hover); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+button.primary:active { filter: brightness(.92); }
+button.small { height: 32px; padding: 0 10px; font-size: 13px; }
+button.icon { width: 36px; height: 36px; padding: 0; border-color: transparent; background: transparent;
+  color: var(--text2); flex: none; }
+button.icon:active { background: var(--hover); }
+button.icon svg { width: 18px; height: 18px; }
+.wide { width: 100%; }
+
+form { margin: 0; }
+label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text2); margin: 14px 0 6px; }
+input, select {
+  font: inherit; font-size: 16px; width: 100%; height: 44px; padding: 0 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--well); color: var(--text1); outline: none;
+  -webkit-appearance: none; appearance: none;
+}
+select { background-image: linear-gradient(45deg, transparent 50%, var(--text3) 50%),
+  linear-gradient(135deg, var(--text3) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 19px, calc(100% - 12px) 19px; background-size: 5px 5px;
+  background-repeat: no-repeat; padding-right: 30px; }
+input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(47,123,255,.18); }
+input::placeholder { color: var(--text3); }
+.row { display: flex; gap: 10px; }
+.row .conns { width: 92px; flex: none; }
+.dest { font-size: 12.5px; color: var(--text3); margin: 10px 0 14px; overflow-wrap: anywhere; }
+.dest b { font-weight: 500; color: var(--text2); }
+.err { font-size: 13px; color: var(--bad); background: var(--bad-bg); border-radius: 10px;
+  padding: 9px 12px; margin: 12px 0 0; overflow-wrap: anywhere; }
+
+ul { list-style: none; margin: 6px 0 0; padding: 0; }
+li.job { display: flex; align-items: center; gap: 8px; padding: 11px 0; border-top: 1px solid var(--border); }
+li.job:first-child { border-top: 0; }
+li.job .chip { margin-left: 2px; }
+.name { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta { font-size: 12.5px; color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta.bad { color: var(--bad); white-space: normal; overflow-wrap: anywhere; }
+.empty { color: var(--text3); font-size: 13.5px; padding: 10px 0 2px; }
+
+footer { text-align: center; font-size: 12px; color: var(--text3); margin-top: 18px; text-wrap: balance; }
+.spacer { width: 36px; flex: none; }
+
+#toast {
+  position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+  max-width: calc(100% - 32px); width: max-content; padding: 10px 14px; border-radius: 10px;
+  background: var(--text1); color: var(--canvas); font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.2);
+  opacity: 0; pointer-events: none; transition: opacity .2s;
+}
+#toast.show { opacity: 1; }
+#toast.bad { background: var(--bad); color: #fff; }
+
+dialog {
+  width: min(440px, calc(100% - 32px)); border: 1px solid var(--border); border-radius: 14px;
+  background: var(--card); color: var(--text1); padding: 18px; box-shadow: 0 12px 40px rgba(0,0,0,.3);
+}
+dialog::backdrop { background: rgba(5,8,15,.5); }
+dialog h3 { font-size: 16px; margin: 0; }
+dialog .actions { justify-content: flex-end; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="logo" viewBox="15 33 312 100" role="img" aria-label="ps5dl">
+      <path class="ps5" d="M 15.4 133 L 15.4 133 L 15.4 52 L 60.1 52 Q 64 52 67.2 53.9 Q 70.4 55.8 72.3 59.0 Q 74.2 62.3 74.2 66.1 L 74.2 95.9 Q 74.2 99.7 72.3 102.9 Q 70.4 106.1 67.2 108.0 Q 64 110 60.1 110 L 29.6 110 L 29.6 133 Z M 30.2 95.8 L 59.4 95.8 Q 59.6 95.8 59.8 95.6 Q 60 95.3 60 95.2 L 60 66.8 Q 60 66.6 59.8 66.3 Q 59.6 66.2 59.4 66.2 L 30.2 66.2 Q 30 66.2 29.8 66.3 Q 29.6 66.6 29.6 66.8 L 29.6 95.2 Q 29.6 95.3 29.8 95.6 Q 30 95.8 30.2 95.8 Z M 95.3 110 Q 91.6 110 88.4 108.0 Q 85.2 106.1 83.2 102.9 Q 81.3 99.7 81.3 95.9 L 81.3 93.2 L 95.5 93.2 L 95.5 95.2 Q 95.5 95.3 95.7 95.6 Q 95.9 95.8 96.0 95.8 L 125.2 95.8 Q 125.4 95.8 125.7 95.6 Q 125.9 95.3 125.9 95.2 L 125.9 88.7 Q 125.9 88.5 125.7 88.3 Q 125.4 88.2 125.2 88.2 L 95.3 88.2 Q 91.6 88.2 88.4 86.2 Q 85.2 84.3 83.2 81.1 Q 81.3 77.8 81.3 74 L 81.3 66.1 Q 81.3 62.3 83.2 59.0 Q 85.2 55.8 88.4 53.9 Q 91.6 52 95.3 52 L 126 52 Q 129.9 52 133.1 53.9 Q 136.3 55.8 138.2 59.0 Q 140.2 62.3 140.2 66.1 L 140.2 68.7 L 125.9 68.7 L 125.9 66.8 Q 125.9 66.6 125.7 66.3 Q 125.4 66.2 125.2 66.2 L 96.0 66.2 Q 95.9 66.2 95.7 66.3 Q 95.5 66.6 95.5 66.8 L 95.5 73.3 Q 95.5 73.5 95.7 73.6 Q 95.9 73.8 96.0 73.8 L 126 73.8 Q 129.9 73.8 133.1 75.7 Q 136.3 77.7 138.2 80.9 Q 140.2 84.1 140.2 88 L 140.2 95.9 Q 140.2 99.7 138.2 102.9 Q 136.3 106.1 133.1 108.0 Q 129.9 110 126 110 L 95.3 110 Z M 165 110 Q 161.1 110 157.9 108.0 Q 154.7 106.1 152.7 102.9 Q 150.8 99.7 150.8 95.9 L 150.8 90.7 L 165 90.7 L 165 95.2 Q 165 95.3 165.2 95.6 Q 165.4 95.8 165.6 95.8 L 207 95.8 Q 207.2 95.8 207.4 95.6 Q 207.6 95.3 207.6 95.2 L 207.6 81.2 Q 207.6 80.9 207.4 80.7 Q 207.2 80.6 207 80.6 L 150.8 80.6 L 150.8 38 L 221.8 38 L 221.8 52.2 L 165.6 52.2 Q 165.4 52.2 165.2 52.4 Q 165 52.6 165 52.8 L 165 65.7 Q 165 65.8 165.2 66.0 Q 165.4 66.2 165.6 66.2 L 207.6 66.2 Q 211.4 66.2 214.6 68.1 Q 217.9 70 219.8 73.2 Q 221.8 76.5 221.8 80.4 L 221.8 95.9 Q 221.8 99.7 219.8 102.9 Q 217.9 106.1 214.6 108.0 Q 211.4 110 207.6 110 L 165 110 Z"/><path class="dl" d="M 244.6 110 Q 240.6 110 237.4 108.0 Q 234.2 106.1 232.3 102.9 Q 230.4 99.7 230.4 95.9 L 230.4 66.1 Q 230.4 62.3 232.3 59.0 Q 234.2 55.8 237.4 53.9 Q 240.6 52 244.6 52 L 275.1 52 L 275.1 33 L 289.3 33 L 289.3 110 L 244.6 110 Z M 245.3 95.8 L 274.5 95.8 Q 274.7 95.8 274.9 95.6 Q 275.1 95.3 275.1 95.2 L 275.1 66.8 Q 275.1 66.6 274.9 66.3 Q 274.7 66.2 274.5 66.2 L 245.3 66.2 Q 245.1 66.2 244.9 66.3 Q 244.7 66.6 244.7 66.8 L 244.7 95.2 Q 244.7 95.3 244.9 95.6 Q 245.1 95.8 245.3 95.8 Z M 314.1 110 Q 310.3 110 307.1 108.0 Q 303.9 106.1 301.9 102.9 Q 300.0 99.7 300.0 95.9 L 300.0 32.9 L 314.3 32.9 L 314.3 95.2 Q 314.3 95.3 314.5 95.6 Q 314.7 95.8 314.9 95.8 L 326.3 95.8 L 326.3 110 L 314.1 110 Z"/>
+    </svg>
+    <div class="conn" id="conn"><i></i><span>Connecting…</span></div>
+  </header>
+
+  <section class="card hero" aria-live="polite">
+    <div class="now-head">
+      <div class="grow">
+        <div class="title" id="now-title">Connecting…</div>
+        <div class="sub" id="now-sub"></div>
+      </div>
+      <span class="chip" id="now-chip" hidden></span>
+    </div>
+    <div class="bar" id="now-bar" hidden><i></i></div>
+    <div class="stats num" id="now-stats" hidden><span id="now-left"></span><span id="now-right"></span></div>
+    <div class="actions" id="now-actions">
+      <button class="primary" data-act="relink-now" hidden>Give it a fresh link</button>
+      <button class="primary" data-act="resume" hidden>Resume</button>
+      <button data-act="pause" hidden>Pause</button>
+      <button data-act="skip" hidden>Skip</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Add a download</h2>
+    <form id="add" novalidate>
+      <label for="url">Link</label>
+      <input id="url" inputmode="url" placeholder="https://…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div class="row">
+        <div class="grow">
+          <label for="dir">Folder</label>
+          <input id="dir" placeholder="/data/homebrew" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="conns">
+          <label for="conns">Connections</label>
+          <select id="conns"></select>
+        </div>
+      </div>
+      <label for="name">File name</label>
+      <input id="name" placeholder="Filled in from the link" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <p class="dest" id="dest"></p>
+      <button class="primary wide" id="add-btn">Add to queue</button>
+      <p class="err" id="add-err" hidden></p>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="head">
+      <h2>Queue<span class="count num" id="count"></span></h2>
+      <button class="small" data-act="clear" id="clear" hidden>Clear finished</button>
+    </div>
+    <ul id="queue"></ul>
+  </section>
+
+  <footer id="foot">The PS5 keeps downloading when you close this page.</footer>
+</div>
+
+<dialog id="relink">
+  <form id="relink-form" novalidate>
+    <h3>Fresh link</h3>
+    <p class="sub" id="relink-for"></p>
+    <label for="relink-url">New link for the same file</label>
+    <input id="relink-url" inputmode="url" placeholder="https://…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <p class="err" id="relink-err" hidden></p>
+    <div class="actions">
+      <button type="button" id="relink-cancel">Cancel</button>
+      <button class="primary" id="relink-ok">Use this link</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const BUSY = ["downloading", "starting", "expired", "stopping"];
+const LABELS = {
+  queued: ["Queued", ""], done: ["Done", "ok"], failed: ["Failed", "bad"],
+  skipped: ["Skipped", ""], expired: ["Link expired", "warn"],
+};
+const ICON_LINK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+
+let S = null;          // last /api/state
+let online = null;     // null until the first answer
+let queueSig = "";
+let nameTouched = false;
+let relinkNum = 0;
+
+// ---------------------------------------------------------------- helpers --
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pad = n => String(n).padStart(4, "0");
+const base = p => (p || "").split("/").pop();
+const dirOf = p => (p || "").slice(0, (p || "").lastIndexOf("/")) || "/";
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function bytes(n) {
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return i ? `${n.toFixed(1)} ${u[i]}` : `${Math.round(n)} B`;
+}
+function eta(s) {
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  if (h) return `${h}h ${String(m).padStart(2, "0")}m`;
+  return m ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`;
+}
+
+async function api(path, data) {
+  const opts = data ? {method: "POST", headers: {"X-PS5DL": "1"}, body: new URLSearchParams(data)}
+                    : {cache: "no-store"};
+  let r;
+  try { r = await fetch(path, opts); }
+  catch { throw new Error("Can't reach the PS5. Is ps5dl still running on it?"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(j.error || `The PS5 answered ${r.status}.`);
+  return j;
+}
+
+let toastTimer;
+function toast(msg, bad) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.className = bad ? "bad" : "", bad ? 5000 : 2500);
+}
+
+// The link the user pasted, or an error message. Accepts a whole
+// "curl ..." command (as copied from a browser) and takes its link.
+function parseLink(t) {
+  t = t.trim();
+  if (!t) throw new Error("Paste a direct download link first.");
+  if (/^curl\s/i.test(t)) {
+    const m = t.match(/https?:\/\/[^\s'"]+/i);
+    if (m) return m[0];
+    throw new Error("No http(s) link found in that curl command.");
+  }
+  if (/^https?:\/\/\S+$/i.test(t) && t.length > 8) return t;
+  throw new Error("That doesn't look like a direct link. It should start with http:// or https://");
+}
+
+// The file name a link points at, if it has a sensible one.
+function nameFromUrl(u) {
+  const rest = u.includes("://") ? u.slice(u.indexOf("://") + 3) : u;
+  const path = rest.split(/[?#]/)[0];
+  const slash = path.indexOf("/");
+  if (slash < 0) return "";
+  const last = path.slice(slash + 1).split("/").filter(Boolean).pop();
+  if (!last) return "";
+  let n;
+  try { n = decodeURIComponent(last); } catch { n = last; }
+  n = n.replace(/[\/\\\x00-\x1f]/g, "_").trim();
+  return n && n !== "." && n !== ".." && n.includes(".") ? n : "";
+}
+
+// ------------------------------------------------------------------- now --
+function busyJob() {
+  return S && S.job && BUSY.includes(S.state) ? S.job : 0;
+}
+
+function renderNow() {
+  let title, sub = "", chip = null, acts = [], progress = null;
+  const queued = S ? S.jobs.filter(j => j.state === "queued").length : 0;
+  if (!S) {
+    title = online === false ? "Can't reach the PS5" : "Connecting…";
+    sub = online === false ? "Is ps5dl still running? Load ps5dl.elf again after a restart." : "";
+  } else if (busyJob()) {
+    const expired = S.state === "expired";
+    title = S.name || `Job ${pad(S.job)}`;
+    chip = {downloading: ["Downloading", "info"], starting: ["Starting", "info"],
+            expired: ["Link expired", "warn"], stopping: ["Pausing", ""]}[S.state];
+    if (expired) sub = S.speed > 0 ? "Link expired · the open connections keep going"
+                                   : "Link expired · waiting for a fresh link for the same file";
+    else if (S.state === "starting") sub = cap(S.msg) || "Checking the link";
+    else if (S.state === "stopping") sub = "Pausing. Progress is kept.";
+    else sub = (S.speed > 0 ? `${bytes(S.speed)}/s · ` : "") +
+               plural(S.connections, "connection", "connections");
+    acts = expired ? ["relink-now", "skip"] : S.state === "stopping" ? [] : ["pause", "skip"];
+    if (S.total > 0) progress = expired;
+  } else if (S.paused || S.state === "stopped") {
+    title = "Paused";
+    sub = queued ? `${plural(queued, "game", "games")} in the queue. Press Resume to carry on.`
+                 : "Press Resume to carry on.";
+    acts = ["resume"];
+  } else {
+    title = "Nothing downloading";
+    sub = S.msg ? cap(S.msg) + "." : "Add a link below. The PS5 starts downloading by itself.";
+  }
+
+  $("#now-title").textContent = title;
+  $("#now-sub").textContent = sub;
+  const c = $("#now-chip");
+  c.hidden = !chip;
+  if (chip) { c.textContent = chip[0]; c.className = "chip " + chip[1]; }
+  $("#now-bar").hidden = $("#now-stats").hidden = progress === null;
+  if (progress !== null) {
+    const f = Math.min(1, S.done / S.total);
+    $("#now-bar").classList.toggle("amber", progress);
+    $("#now-bar i").style.width = (f * 100).toFixed(2) + "%";
+    $("#now-left").textContent = `${Math.floor(f * 100)}% · ${bytes(S.done)} of ${bytes(S.total)}`;
+    $("#now-right").textContent = S.speed > 0 ? `${eta(Math.max(0, S.total - S.done) / S.speed)} left` : "";
+  }
+  for (const b of $("#now-actions").children) b.hidden = !acts.includes(b.dataset.act);
+  $("#now-actions").hidden = !acts.length;
+}
+
+// ----------------------------------------------------------------- queue --
+function renderQueue() {
+  const jobs = S ? S.jobs : [];
+  const cur = busyJob();
+  const sig = JSON.stringify([jobs, cur, S && S.state]);
+  if (sig === queueSig) return;
+  queueSig = sig;
+  $("#count").textContent = jobs.length ? ` ${jobs.length}` : "";
+  $("#clear").hidden = !jobs.some(j => ["done", "failed", "skipped"].includes(j.state));
+  if (!jobs.length) {
+    $("#queue").innerHTML = `<li class="empty">${S ? "No downloads yet. Add a link above." : ""}</li>`;
+    return;
+  }
+  $("#queue").innerHTML = jobs.map(j => {
+    const isCur = j.num === cur && j.state === "queued";
+    const [label, tone] = isCur
+      ? (S.state === "expired" ? ["Link expired", "warn"] : ["Downloading", "info"])
+      : LABELS[j.state];
+    const relink = ["failed", "skipped", "expired"].includes(j.state) || (isCur && S.state === "expired");
+    const meta = j.error ? `<div class="meta bad">${esc(j.error)}</div>`
+                         : `<div class="meta">${esc(dirOf(j.out))}</div>`;
+    return `<li class="job">
+      <div class="grow"><div class="name">${esc(base(j.out) || "Job " + pad(j.num))}</div>${meta}</div>
+      <span class="chip ${tone}">${label}</span>
+      ${relink ? `<button class="icon" data-act="relink" data-num="${j.num}" aria-label="Give it a fresh link" title="Fresh link">${ICON_LINK}</button>` : ""}
+      ${isCur ? `<span class="spacer"></span>` : `<button class="icon" data-act="remove" data-num="${j.num}" aria-label="Remove from the queue" title="Remove">${ICON_X}</button>`}
+    </li>`;
+  }).join("");
+}
+
+function render() {
+  renderNow();
+  renderQueue();
+  const conn = $("#conn");
+  conn.className = "conn " + (online ? "on" : online === false ? "off" : "");
+  conn.lastChild.textContent = online ? "PS5 online" : online === false ? "Can't reach the PS5" : "Connecting…";
+  if (S) $("#foot").textContent = `ps5dl ${S.version} · The PS5 keeps downloading when you close this page.`;
+}
+
+async function refresh() {
+  try { S = await api("/api/state"); online = true; }
+  catch { online = false; }
+  render();
+}
+
+(async function poll() {
+  await refresh();
+  setTimeout(poll, document.hidden ? 5000 : 1000);
+})();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+
+// --------------------------------------------------------------- actions --
+async function act(btn, path, data, ok) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api(path, data);
+    if (ok) toast(typeof ok === "function" ? ok(r) : ok);
+    await refresh();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openRelink(num) {
+  const j = S && S.jobs.find(j => j.num === num);
+  if (!j) return;
+  relinkNum = num;
+  $("#relink-for").textContent = `${base(j.out)}. Copy a new link for the same file; the download carries on where it stopped.`;
+  $("#relink-url").value = "";
+  $("#relink-err").hidden = true;
+  $("#relink").showModal();
+  $("#relink-url").focus();
+}
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const num = Number(b.dataset.num || 0);
+  switch (b.dataset.act) {
+    case "pause": return act(b, "/api/pause", {}, "Pausing. Progress is kept.");
+    case "resume": return act(b, "/api/resume", {}, "Resumed.");
+    case "skip": return act(b, "/api/skip", {}, "Skipping to the next game. Progress is kept.");
+    case "clear": return act(b, "/api/clear", {}, r => `Cleared ${plural(r.cleared, "entry", "entries")}.`);
+    case "relink-now": return openRelink(busyJob());
+    case "relink": return openRelink(num);
+    case "remove": {
+      const j = S && S.jobs.find(j => j.num === num);
+      const keep = j && j.state !== "done" ? " The partly downloaded file stays on the PS5." : "";
+      if (j && confirm(`Remove ${base(j.out)} from the queue?${keep}`))
+        return act(b, "/api/remove", {num}, "Removed.");
+    }
+  }
+});
+
+$("#relink-cancel").onclick = () => $("#relink").close();
+$("#relink-form").onsubmit = async e => {
+  e.preventDefault();
+  const err = $("#relink-err"), btn = $("#relink-ok");
+  err.hidden = true;
+  try {
+    const url = parseLink($("#relink-url").value);
+    btn.disabled = true;
+    await api("/api/relink", {num: relinkNum, url});
+    $("#relink").close();
+    toast("Fresh link sent. It carries on in a moment.");
+    refresh();
+  } catch (x) {
+    err.textContent = x.message;
+    err.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// ------------------------------------------------------------------- add --
+const urlIn = $("#url"), dirIn = $("#dir"), nameIn = $("#name"), connsIn = $("#conns");
+for (let i = 1; i <= 16; i++) connsIn.add(new Option(i, i));
+connsIn.value = store.get("ps5dl.conns", "8");
+dirIn.value = store.get("ps5dl.dir", "") || "/data/homebrew";
+
+function outPath() {
+  const dir = dirIn.value.trim().replace(/\/+$/, "") || "/data/homebrew";
+  const name = nameIn.value.trim();
+  return name ? `${dir}/${name}` : "";
+}
+function updateDest() {
+  const out = outPath();
+  $("#dest").innerHTML = out ? `Saves to <b>${esc(out)}</b>` : "Saves to the folder above.";
+}
+urlIn.oninput = () => {
+  if (!nameTouched) {
+    let u = urlIn.value.trim();
+    try { u = parseLink(u); } catch {}
+    nameIn.value = nameFromUrl(u);
+  }
+  $("#add-err").hidden = true;
+  updateDest();
+};
+nameIn.oninput = () => { nameTouched = nameIn.value.trim() !== ""; updateDest(); };
+dirIn.oninput = updateDest;
+dirIn.onchange = () => store.set("ps5dl.dir", dirIn.value.trim() || "/data/homebrew");
+connsIn.onchange = () => store.set("ps5dl.conns", connsIn.value);
+updateDest();
+
+$("#add").onsubmit = async e => {
+  e.preventDefault();
+  const err = $("#add-err"), btn = $("#add-btn");
+  err.hidden = true;
+  try {
+    const url = parseLink(urlIn.value);
+    if (!dirIn.value.trim().startsWith("/") && dirIn.value.trim())
+      throw new Error("The folder must be a full path on the PS5, like /data/homebrew");
+    const name = nameIn.value.trim();
+    if (!name) throw new Error("Type a file name. This link doesn't have one.");
+    if (name.includes("/") || name === "." || name === "..")
+      throw new Error("The file name can't contain / (put folders in the Folder field).");
+    const out = outPath();
+    btn.disabled = true;
+    await api("/api/add", {url, out, connections: connsIn.value});
+    toast(`Added ${base(out)} to the queue.`);
+    urlIn.value = nameIn.value = "";
+    nameTouched = false;
+    updateDest();
+    refresh();
+  } catch (x) {
+    err.textContent = x.message;
+    err.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+};
+</script>
+</body>
+</html>

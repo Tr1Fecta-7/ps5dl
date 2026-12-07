@@ -1,9 +1,8 @@
 # ps5dl
 
 A download queue that runs **on a jailbroken PS5**. The console downloads files straight from
-`http(s)` links by itself, one after another, even with your computer switched off. A desktop app
-(macOS, Windows, Linux) or a small Python script on your computer adds links to the queue and
-shows progress.
+`http(s)` links by itself, one after another, even with your computer switched off. Add links and watch progress
+from your phone's browser, the desktop app (macOS, Windows, Linux) or a small Python script.
 
 Made for getting your own game backups (dumps, fpkgs, archives) onto a disc-less PS5 without an
 SSD and without routing everything through a laptop.
@@ -33,10 +32,25 @@ The Python script shows the same progress in a terminal:
 - **Expired links don't block the queue:** if a queued game's link has expired, the PS5 keeps its
   progress and starts the next one. Give it a fresh link (`relink`) and it comes back to it.
 - **Resume** after stop, crash or reboot, from the last finished 8 MB piece per connection.
-- **Progress:** a live bar on your computer, notifications on the PS5 every 10%, and a log on the
-  console.
+- **Web page on the PS5:** open `http://<ps5-ip>:8095` on a phone, tablet or any browser on your
+  network to add links and manage the queue. Nothing to install.
+- **Progress:** a live bar in the app or browser, notifications on the PS5 every 10%, and a log on
+  the console.
 - **Any link works:** tokens with `&`, `$`, `!` are fine. DNS falls back to 1.1.1.1 / 8.8.8.8 if
   the console's DNS (e.g. `127.0.0.2` from the YouTube exploit) can't resolve a host.
+
+## Phone or any browser
+
+1. On the PS5: run the jailbreak, then send `ps5dl.elf` (from the [Releases](../../releases) page)
+   to the ELF loader on port 9021, with your jailbreak's payload menu or a payload sender app.
+   The desktop app and the Python script do this for you too.
+2. The PS5 shows a notification with the address, like `http://192.168.1.50:8095`. Open it on
+   your phone.
+3. Paste a direct download link and tap **Add to queue**.
+
+The page works without ftpsrv. ps5dl stays loaded until the PS5 restarts;
+after that, send `ps5dl.elf` again. Anyone on your network can open the page, the same as with
+ftpsrv, so use it on a network you trust.
 
 ## Desktop app
 
@@ -60,9 +74,12 @@ On Windows, SmartScreen may ask: **More info → Run anyway**.
 
 On the PS5:
 - A jailbreak with an **ELF loader on port 9021**. Tested: PS5 Pro, firmware 13.60, Relapse.
-- [**ftpsrv**](https://github.com/ps5-payload-dev/ftpsrv) running (FTP on port 2121).
+- For the desktop app and the Python script:
+  [**ftpsrv**](https://github.com/ps5-payload-dev/ftpsrv) running (FTP on port 2121). The web
+  page doesn't need it.
 
 On your computer: the desktop app, or Python 3 for the command line (nothing else to install).
+On a phone: just a browser.
 
 ## Command line quick start
 
@@ -110,8 +127,11 @@ the **same** file, then `python3 ps5dl.py relink fresh.txt --ps5 <IP>`.
   Finished jobs are renamed `.done` / `.failed` / `.skipped` / `.expired`.
 - Progress is written to `/data/ps5dl/status.txt` every second. Resume state lives next to the
   download as `<out>.ps5dl` and is deleted when the file is complete.
-- Control files: `/data/ps5dl/stop` pauses everything, `/data/ps5dl/skip` skips the current game.
-- With an empty queue the payload waits 20 s for new games, then exits.
+- Control files: `/data/ps5dl/stop` pauses everything until it's deleted, `/data/ps5dl/skip`
+  skips the current game.
+- The payload stays loaded with an empty queue and serves the web page on port 8095
+  (`src/webui.html`, built into the payload). The page uses a small JSON API: `GET /api/state`,
+  and `POST /api/add`, `relink`, `remove`, `skip`, `pause`, `resume`, `clear`.
 
 ## Building
 

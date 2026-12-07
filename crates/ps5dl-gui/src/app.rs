@@ -281,6 +281,12 @@ impl Ps5dlApp {
         }
     }
 
+    /// Running and not paused. Payload 2.1+ stays loaded while paused ("stopped").
+    fn working(&self) -> bool {
+        self.runner() == Runner::Running
+            && !self.status.as_ref().is_some_and(|s| s.state == "stopped")
+    }
+
     /// The status, only if it describes a live download right now.
     fn live_status(&self) -> Option<&Status> {
         self.status
@@ -511,7 +517,7 @@ impl Ps5dlApp {
             }
         };
         let (conns, insecure) = (self.settings.connections, self.settings.insecure);
-        let running = self.runner() == Runner::Running;
+        let running = self.working();
         self.run(
             "add",
             window,
@@ -593,7 +599,7 @@ impl Ps5dlApp {
                 if sent {
                     this.notify_ok("Started the downloader on the PS5.", window, cx);
                 } else {
-                    this.notify_ok("The downloader is already running.", window, cx);
+                    this.notify_ok("Resumed.", window, cx);
                 }
             },
         );
@@ -733,7 +739,7 @@ impl Ps5dlApp {
                 return;
             }
         };
-        let running = self.runner() == Runner::Running;
+        let running = self.working();
         self.run(
             "relink",
             window,

@@ -12,3 +12,6 @@ fresh*.txt
 # Rust build output
 /target/
 /dist/
+
+# generated from src/webui.html by the Makefile
+src/webui.h

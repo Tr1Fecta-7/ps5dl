@@ -826,26 +826,35 @@ impl Ps5dlApp {
             .iter()
             .filter(|j| j.state == JobState::Queued)
             .count() as u64;
-        let (title, sub, resume): (SharedString, SharedString, bool) = match runner {
-            Runner::Unknown => (
+        // Payload 2.1+ stays loaded while paused ("stopped"); older ones exit.
+        let paused = match runner {
+            Runner::Unknown => false,
+            Runner::NotRunning => waiting > 0,
+            Runner::Running => self.status.as_ref().is_some_and(|s| s.state == "stopped"),
+        };
+        let (title, sub, resume): (SharedString, SharedString, bool) = if runner == Runner::Unknown
+        {
+            (
                 "Checking the PS5…".into(),
                 "Looking for the downloader.".into(),
                 false,
-            ),
-            Runner::NotRunning if waiting > 0 => (
-                "Paused".into(),
+            )
+        } else if paused {
+            let sub = if waiting > 0 {
                 format!(
                     "{} in the queue. Press Resume to carry on.",
                     plural(waiting, "game", "games")
                 )
-                .into(),
-                true,
-            ),
-            _ => (
+            } else {
+                "Press Resume to carry on.".to_string()
+            };
+            ("Paused".into(), sub.into(), true)
+        } else {
+            (
                 "Nothing downloading".into(),
                 "Add a link below. The PS5 starts downloading by itself.".into(),
                 false,
-            ),
+            )
         };
         let busy = self.busy;
         card(p)

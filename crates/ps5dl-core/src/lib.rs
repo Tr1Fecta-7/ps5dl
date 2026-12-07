@@ -581,12 +581,19 @@ impl Ps5 {
         Ok(n)
     }
 
+    /// Is the downloader working on something? Payload 2.1+ stays loaded
+    /// while paused (state "stopped"); older ones exit instead.
+    fn is_working(&mut self) -> Result<bool> {
+        Ok(self.is_running(Duration::from_secs(2))?
+            && self.status()?.is_some_and(|s| s.state != "stopped"))
+    }
+
     /// Stops the downloader and empties the whole queue. Partial files stay.
     pub fn clear_all(&mut self) -> Result<usize> {
-        if self.is_running(Duration::from_secs(2))? {
+        if self.is_working()? {
             self.stop()?;
             let deadline = Instant::now() + Duration::from_secs(60);
-            while self.is_running(Duration::from_secs(2))? {
+            while self.is_working()? {
                 if Instant::now() > deadline {
                     return Err(Error::User(
                         "The PS5 didn't stop in time; try again in a moment.".into(),
@@ -602,9 +609,19 @@ impl Ps5 {
         Ok(files.len())
     }
 
-    /// Starts the payload unless it's already running. Returns true if it was sent.
+    /// Starts the payload unless it's already running, and lifts a pause.
+    /// Returns true if the payload was sent.
     pub fn ensure_running(&mut self, elf: &[u8]) -> Result<bool> {
         if self.is_running(Duration::from_secs(3))? {
+            // 2.1+ stays loaded while paused, until the stop file goes.
+            let paused = self.status()?.is_some_and(|s| s.state == "stopped");
+            self.delete(&format!("{BASE}/stop"))?;
+            for _ in 0..10 {
+                if !paused || self.status()?.is_none_or(|s| s.state != "stopped") {
+                    break;
+                }
+                sleep(Duration::from_millis(500));
+            }
             return Ok(false);
         }
         self.delete(&format!("{BASE}/stop"))?;

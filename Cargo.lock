@@ -5250,11 +5250,11 @@ dependencies = [
 
 [[package]]
 name = "ps5dl-core"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "ps5dl-gui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "embed-resource",
  "gpui-kit",

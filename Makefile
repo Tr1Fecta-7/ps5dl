@@ -49,19 +49,22 @@ $(MBED_NATIVE)/.built: $(MBED_SRC)/.configured
 	touch $@
 
 # --- ps5dl
-ps5dl.elf: src/ps5dl.c src/cacert.h $(MBED_PS5)/.built
+src/webui.h: src/webui.html tools/gen_webui.py
+	python3 tools/gen_webui.py
+
+ps5dl.elf: src/ps5dl.c src/cacert.h src/webui.h $(MBED_PS5)/.built
 	$(PS5_PAYLOAD_SDK)/bin/prospero-clang -O2 -Wall -I$(MBED_PS5)/include -o $@ src/ps5dl.c \
 	  -L$(MBED_PS5)/library $(LDLIBS)
 	$(PS5_PAYLOAD_SDK)/bin/prospero-strip $@
 
-ps5dl-native: src/ps5dl.c src/cacert.h $(MBED_NATIVE)/.built
+ps5dl-native: src/ps5dl.c src/cacert.h src/webui.h $(MBED_NATIVE)/.built
 	cc -O1 -g -Wall -DNATIVE -I$(MBED_NATIVE)/include -o $@ src/ps5dl.c \
 	  -L$(MBED_NATIVE)/library $(LDLIBS)
 
 native: ps5dl-native
 
 clean:
-	rm -f ps5dl.elf ps5dl-native
+	rm -f ps5dl.elf ps5dl-native src/webui.h
 
 distclean: clean
 	rm -rf $(TP)

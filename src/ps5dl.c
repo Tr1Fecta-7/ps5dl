@@ -12,16 +12,19 @@
  * Finished jobs are renamed .done / .failed / .skipped. A job whose link
  * expires while other games are waiting is renamed .expired (progress kept)
  * and the next game starts; writing a fresh link back to NNNN.job brings it
- * back. New .job files can be added at any time. With an empty queue it
- * waits 20 s, then exits.
+ * back. New .job files can be added at any time. It stays loaded with an
+ * empty queue, waiting for more.
+ *
+ * A web page on port 8095 (http://<ps5-ip>:8095) shows progress and adds,
+ * relinks and removes downloads from a phone or any browser on the network.
  *
  * Own HTTPS (mbedTLS, Mozilla CA bundle) over plain sockets, DNS fallback
  * (1.1.1.1 / 8.8.8.8), redirects, parallel ranged downloads that each stay
  * on one long connection, resume after a crash or stop, notifications, and
  * /data/ps5dl/status.txt (rewritten every second, with a heartbeat).
  *
- * Control files in /data/ps5dl: "stop" pauses everything (progress kept),
- * "skip" moves past the current game.
+ * Control files in /data/ps5dl: "stop" pauses everything (progress kept)
+ * until it's deleted, "skip" moves past the current game.
  *
  * Build for PS5:  make            Build for testing on Linux:  make native
  */
@@ -33,6 +36,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -54,6 +58,7 @@
 #include <psa/crypto.h>
 
 #include "cacert.h"
+#include "webui.h" /* generated from webui.html by tools/gen_webui.py */
 
 /* All string copies below are bounded on purpose; gcc warns about possible
  * truncation of very long links, which is safe here. */
@@ -68,7 +73,8 @@
 #define MBEDTLS_ERR_NET_RECV_FAILED -0x004C
 #endif
 
-#define VERSION "2.0"
+#define VERSION "2.1"
+#define WEB_PORT 8095
 #define CHUNK ((long long)8 * 1024 * 1024) /* resume granularity */
 #define MAX_CONN 16
 #define URL_MAX 8192
@@ -801,7 +807,7 @@ static void wait_for_fresh_link(int gen, tls_ctx_t *t) {
     G.expired = 1;
     snprintf(G.msg, sizeof G.msg, "link expired - waiting for a fresh link for the same file");
     logmsg("link expired; waiting for a fresh link in the job file");
-    notify("ps5dl: link expired - paused.\nPaste a fresh link on your Mac.");
+    notify("ps5dl: link expired - paused.\nGive it a fresh link to continue.");
   }
   if (G.refresher) {
     while (G.url_gen == gen && !should_stop()) {
@@ -1207,7 +1213,7 @@ static int run_job(int num) {
         return R_EXPIRED;
       }
       status_msg("expired", "link expired - waiting for a fresh link for %s", name);
-      notify("ps5dl: link for %s expired - paused.\nGive it a fresh link on your Mac.", name);
+      notify("ps5dl: link for %s expired - paused.\nGive it a fresh link to continue.", name);
       int r = wait_expired_at_start(num);
       if (r) {
         tls_ctx_free(&probe_tls);
@@ -1480,6 +1486,516 @@ static int run_job(int num) {
   return R_DONE;
 }
 
+/* ------------------------------------------------------------ web page -- */
+
+/* A tiny HTTP server for the page in webui.html: GET / serves it, GET
+ * /api/state reports progress and the queue as JSON, and POST /api/<action>
+ * changes the queue the same way the desktop app does over FTP (job files
+ * written to .tmp, then renamed). One request at a time, which is plenty. */
+
+static const char *const EXTS[] = {".job", ".done", ".failed", ".skipped", ".expired"};
+#define N_EXTS 5
+
+typedef struct {
+  int num;
+  int ext; /* index into EXTS */
+} qent_t;
+
+static int qent_cmp(const void *a, const void *b) {
+  return ((const qent_t *)a)->num - ((const qent_t *)b)->num;
+}
+
+/* Every queue entry, sorted by number. Caller frees *out. */
+static int list_queue(qent_t **out) {
+  int n = 0, cap = 32;
+  qent_t *v = malloc(sizeof(qent_t) * (size_t)cap);
+  DIR *d = opendir(p_queue);
+  struct dirent *e;
+  while (d && v && (e = readdir(d))) {
+    for (int i = 0; i < N_EXTS; i++) {
+      int num = job_num(e->d_name, EXTS[i]);
+      if (num < 0) continue;
+      if (n == cap) {
+        qent_t *nv = realloc(v, sizeof(qent_t) * (size_t)cap * 2);
+        if (!nv) goto out; /* list what we have */
+        v = nv;
+        cap *= 2;
+      }
+      v[n].num = num;
+      v[n].ext = i;
+      n++;
+      break;
+    }
+  }
+out:
+  if (d) closedir(d);
+  if (v) qsort(v, (size_t)n, sizeof(qent_t), qent_cmp);
+  *out = v;
+  return v ? n : 0;
+}
+
+/* The value of `key` in a job file ("" if missing). */
+static void job_get(const char *path, const char *key, char *out, size_t sz) {
+  out[0] = 0;
+  FILE *f = fopen(path, "r");
+  if (!f) return;
+  char *line = malloc(URL_MAX + 64);
+  size_t kl = strlen(key);
+  while (line && fgets(line, URL_MAX + 64, f)) {
+    if (!strncmp(line, key, kl) && line[kl] == '=') {
+      trim(line);
+      snprintf(out, sz, "%s", line + kl + 1);
+      break;
+    }
+  }
+  free(line);
+  fclose(f);
+}
+
+/* Writes path.tmp, then renames it, so the downloader never sees half a file. */
+static int put_file(const char *path, const char *data, size_t len) {
+  char tmp[800];
+  snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd < 0) return -1;
+  ssize_t w = write(fd, data, len);
+  close(fd);
+  if (w != (ssize_t)len || rename(tmp, path)) {
+    unlink(tmp);
+    return -1;
+  }
+  return 0;
+}
+
+/* A growing string. */
+typedef struct {
+  char *p;
+  size_t n, cap;
+} sb_t;
+
+static void sb_add(sb_t *b, const char *s, size_t len) {
+  if (b->n + len + 1 > b->cap) {
+    size_t cap = b->cap ? b->cap : 4096;
+    while (b->n + len + 1 > cap) cap *= 2;
+    char *np = realloc(b->p, cap);
+    if (!np) return;
+    b->p = np;
+    b->cap = cap;
+  }
+  memcpy(b->p + b->n, s, len);
+  b->n += len;
+  b->p[b->n] = 0;
+}
+
+static void sb_printf(sb_t *b, const char *fmt, ...) {
+  char tmp[512];
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(tmp, sizeof tmp, fmt, ap);
+  va_end(ap);
+  if (n > 0) sb_add(b, tmp, (size_t)n < sizeof tmp ? (size_t)n : sizeof tmp - 1);
+}
+
+/* "key":"value" with the value escaped for JSON. */
+static void sb_json(sb_t *b, const char *key, const char *s) {
+  sb_printf(b, "\"%s\":\"", key);
+  for (; *s; s++) {
+    unsigned char c = (unsigned char)*s;
+    if (c == '"' || c == '\\')
+      sb_printf(b, "\\%c", c);
+    else if (c < 0x20)
+      sb_printf(b, "\\u%04x", c);
+    else
+      sb_add(b, (const char *)&c, 1);
+  }
+  sb_add(b, "\"", 1);
+}
+
+static int hexval(int c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+/* The value of `key` in a form-encoded body, decoded ("" if missing). */
+static void form_get(const char *body, const char *key, char *out, size_t sz) {
+  size_t kl = strlen(key), o = 0;
+  for (const char *p = body; p && *p; p = strchr(p, '&') ? strchr(p, '&') + 1 : NULL) {
+    if (strncmp(p, key, kl) || p[kl] != '=') continue;
+    for (const char *s = p + kl + 1; *s && *s != '&' && o + 1 < sz; s++) {
+      if (*s == '+')
+        out[o++] = ' ';
+      else if (*s == '%' && hexval(s[1]) >= 0 && hexval(s[2]) >= 0) {
+        out[o++] = (char)(hexval(s[1]) * 16 + hexval(s[2]));
+        s += 2;
+      } else
+        out[o++] = *s;
+    }
+    break;
+  }
+  out[o] = 0;
+}
+
+static int has_ctrl(const char *s, int allow_space) {
+  for (; *s; s++)
+    if ((unsigned char)*s < 0x20 || *s == 0x7f || (!allow_space && *s == ' ')) return 1;
+  return 0;
+}
+
+/* The current game, if one is being worked on (like the app's "busy"). */
+static int busy_job(void) {
+  pthread_mutex_lock(&st_mu);
+  int busy = !strcmp(g_state, "downloading") || !strcmp(g_state, "starting") ||
+             !strcmp(g_state, "expired") || !strcmp(g_state, "stopping");
+  int num = busy && g_jobid[0] ? atoi(g_jobid) : -1;
+  pthread_mutex_unlock(&st_mu);
+  return num;
+}
+
+static char web_err[600];
+static const char *fail(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(web_err, sizeof web_err, fmt, ap);
+  va_end(ap);
+  return web_err;
+}
+
+static void web_state(sb_t *b) {
+  char state[32], jobid[32], msg[512], out[1024];
+  pthread_mutex_lock(&st_mu);
+  pthread_mutex_lock(&G.mu);
+  snprintf(state, sizeof state, "%s", g_state);
+  snprintf(jobid, sizeof jobid, "%s", g_jobid);
+  double speed = g_speed;
+  long long done = G.done, total = G.total;
+  snprintf(msg, sizeof msg, "%s", G.msg);
+  snprintf(out, sizeof out, "%s", g_out);
+  int conns = g_conns;
+  pthread_mutex_unlock(&G.mu);
+  pthread_mutex_unlock(&st_mu);
+
+  sb_printf(b, "{\"version\":\"" VERSION "\",");
+  sb_json(b, "state", state);
+  sb_printf(b, ",\"paused\":%s,\"job\":%d,", file_exists(p_stop) ? "true" : "false",
+            jobid[0] ? atoi(jobid) : 0);
+  sb_json(b, "name", base_name(out));
+  sb_printf(b, ",\"done\":%lld,\"total\":%lld,\"speed\":%.0f,\"connections\":%d,", done, total,
+            speed, conns);
+  sb_json(b, "msg", msg);
+  sb_printf(b, ",\"jobs\":[");
+  qent_t *q;
+  int n = list_queue(&q);
+  char path[700], *val = malloc(1024);
+  for (int i = 0; i < n && val; i++) {
+    job_path(q[i].num, EXTS[q[i].ext], path, sizeof path);
+    static const char *const names[] = {"queued", "done", "failed", "skipped", "expired"};
+    sb_printf(b, "%s{\"num\":%d,\"state\":\"%s\",", i ? "," : "", q[i].num, names[q[i].ext]);
+    job_get(path, "out", val, 1024);
+    sb_json(b, "out", val);
+    sb_add(b, ",", 1);
+    job_get(path, "error", val, 1024);
+    sb_json(b, "error", val);
+    sb_add(b, "}", 1);
+  }
+  free(val);
+  free(q);
+  sb_add(b, "]}", 2);
+}
+
+static const char *web_add(const char *body, sb_t *res) {
+  char *url = malloc(URL_MAX), out[1024], cs[16];
+  const char *err = NULL;
+  qent_t *q = NULL;
+  if (!url) return "out of memory";
+  form_get(body, "url", url, URL_MAX);
+  form_get(body, "out", out, sizeof out);
+  form_get(body, "connections", cs, sizeof cs);
+  int conns = cs[0] ? atoi(cs) : 8;
+  if (conns < 1) conns = 1;
+  if (conns > MAX_CONN) conns = MAX_CONN;
+  if ((strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8)) || has_ctrl(url, 0))
+    err = "That doesn't look like a direct link. It should start with http:// or https://";
+  else if (out[0] != '/' || has_ctrl(out, 1))
+    err = "The save path must be a full path on the PS5, like /data/homebrew/game.7z";
+  else if (out[strlen(out) - 1] == '/')
+    err = "The save path must end with a file name.";
+  int n = err ? 0 : list_queue(&q), hi = 0;
+  char path[700], other[1024];
+  for (int i = 0; i < n && !err; i++) {
+    if (q[i].num > hi) hi = q[i].num;
+    if (q[i].ext != 0 && q[i].ext != 4) continue; /* only queued or expired */
+    job_path(q[i].num, EXTS[q[i].ext], path, sizeof path);
+    job_get(path, "out", other, sizeof other);
+    if (!strcmp(other, out))
+      err = fail("Job %04d already saves to %s. Pick a different file name, or give job %04d a "
+                 "fresh link.", q[i].num, out, q[i].num);
+  }
+  if (!err) {
+    sb_t job = {0};
+    sb_add(&job, "url=", 4);
+    sb_add(&job, url, strlen(url));
+    sb_add(&job, "\nout=", 5);
+    sb_add(&job, out, strlen(out));
+    sb_printf(&job, "\nconnections=%d\n", conns);
+    job_path(hi + 1, ".job", path, sizeof path);
+    if (!job.p || put_file(path, job.p, job.n))
+      err = fail("Couldn't write %s: %s", path, strerror(errno));
+    free(job.p);
+  }
+  if (!err) {
+    unlink(p_stop); /* adding a game resumes a paused queue, like the app */
+    logmsg("web: added job %04d: %s", hi + 1, out);
+    sb_printf(res, ",\"num\":%d", hi + 1);
+  }
+  free(q);
+  free(url);
+  return err;
+}
+
+/* Finds job `num`; returns its EXTS index or -1. */
+static int find_job(int num, char *path, size_t sz) {
+  for (int i = 0; i < N_EXTS; i++) {
+    job_path(num, EXTS[i], path, sz);
+    if (file_exists(path)) return i;
+  }
+  return -1;
+}
+
+static const char *web_relink(const char *body) {
+  char *url = malloc(URL_MAX), num_s[16], path[700];
+  if (!url) return "out of memory";
+  form_get(body, "url", url, URL_MAX);
+  form_get(body, "num", num_s, sizeof num_s);
+  int num = atoi(num_s), ext = find_job(num, path, sizeof path);
+  const char *err = NULL;
+  if ((strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8)) || has_ctrl(url, 0))
+    err = "That doesn't look like a direct link. It should start with http:// or https://";
+  else if (ext < 0)
+    err = fail("There's no job %04d in the queue.", num);
+  else if (ext == 1)
+    err = fail("Job %04d is already done.", num);
+  /* keep everything but the old link and error */
+  sb_t job = {0};
+  FILE *f = err ? NULL : fopen(path, "r");
+  if (f) {
+    char *line = malloc(URL_MAX + 64);
+    sb_add(&job, "url=", 4);
+    sb_add(&job, url, strlen(url));
+    sb_add(&job, "\n", 1);
+    while (line && fgets(line, URL_MAX + 64, f))
+      if (strncmp(line, "url=", 4) && strncmp(line, "error=", 6)) sb_add(&job, line, strlen(line));
+    free(line);
+    fclose(f);
+    char to[700];
+    job_path(num, ".job", to, sizeof to);
+    if (!job.p || put_file(to, job.p, job.n))
+      err = fail("Couldn't write %s: %s", to, strerror(errno));
+    else if (ext != 0)
+      unlink(path);
+  } else if (!err)
+    err = fail("Couldn't read job %04d.", num);
+  if (!err) {
+    unlink(p_stop); /* like adding a game: carry on */
+    logmsg("web: fresh link for job %04d", num);
+  }
+  free(job.p);
+  free(url);
+  return err;
+}
+
+static const char *web_remove(const char *body) {
+  char num_s[16], path[700];
+  form_get(body, "num", num_s, sizeof num_s);
+  int num = atoi(num_s);
+  if (find_job(num, path, sizeof path) < 0) return fail("There's no job %04d in the queue.", num);
+  if (busy_job() == num) return "That game is downloading right now. Skip it first, then remove it.";
+  unlink(path);
+  logmsg("web: removed job %04d", num);
+  return NULL;
+}
+
+static const char *web_clear(sb_t *res) {
+  qent_t *q;
+  int n = list_queue(&q), cleared = 0;
+  char path[700];
+  for (int i = 0; i < n; i++)
+    if (q[i].ext >= 1 && q[i].ext <= 3) { /* done, failed, skipped */
+      job_path(q[i].num, EXTS[q[i].ext], path, sizeof path);
+      if (!unlink(path)) cleared++;
+    }
+  free(q);
+  sb_printf(res, ",\"cleared\":%d", cleared);
+  return NULL;
+}
+
+static const char *touch(const char *path) {
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (fd < 0) return fail("Couldn't write %s: %s", path, strerror(errno));
+  close(fd);
+  return NULL;
+}
+
+static void send_all(int fd, const char *p, size_t len) {
+  while (len) {
+    ssize_t n = send(fd, p, len, 0);
+    if (n <= 0) return;
+    p += n;
+    len -= (size_t)n;
+  }
+}
+
+static void web_reply(int fd, int code, const char *type, const char *body, size_t len) {
+  char h[256];
+  const char *why = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden"
+                                        : "Not Found";
+  int hl = snprintf(h, sizeof h,
+                    "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+                    "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+                    code, why, type, len);
+  send_all(fd, h, (size_t)hl);
+  send_all(fd, body, len);
+}
+
+#define WEB_MAX (URL_MAX * 3 + 8192) /* biggest request: a percent-encoded link fits */
+
+static void web_handle(int fd) {
+  char *req = malloc(WEB_MAX + 1), *body = NULL;
+  size_t n = 0;
+  while (req && n < WEB_MAX) {
+    ssize_t r = recv(fd, req + n, WEB_MAX - n, 0);
+    if (r <= 0) break;
+    n += (size_t)r;
+    req[n] = 0;
+    if ((body = strstr(req, "\r\n\r\n"))) break;
+  }
+  if (!body) {
+    free(req);
+    return;
+  }
+  *body = 0;
+  body += 4;
+  char *cl = strcasestr(req, "\ncontent-length:");
+  long clen = cl ? atol(cl + 16) : 0;
+  size_t have = n - (size_t)(body - req), room = WEB_MAX - (size_t)(body - req);
+  if (clen < 0 || (size_t)clen > room) {
+    const char *e = "{\"error\":\"That request is too large.\"}";
+    web_reply(fd, 400, "application/json", e, strlen(e));
+    free(req);
+    return;
+  }
+  size_t want = (size_t)clen;
+  while (have < want) {
+    ssize_t r = recv(fd, body + have, want - have, 0);
+    if (r <= 0) break;
+    have += (size_t)r;
+  }
+  if (have < want) { /* cut off: don't act on half a request */
+    free(req);
+    return;
+  }
+  body[want] = 0;
+
+  char method[8] = "", path[128] = "";
+  sscanf(req, "%7s %127s", method, path);
+  char *qs = strchr(path, '?');
+  if (qs) *qs = 0;
+
+  sb_t res = {0};
+  if (!strcmp(method, "GET") && (!strcmp(path, "/") || !strcmp(path, "/index.html"))) {
+    web_reply(fd, 200, "text/html; charset=utf-8", (const char *)ps5dl_webui, ps5dl_webui_len);
+  } else if (!strcmp(method, "GET") && !strcmp(path, "/api/state")) {
+    web_state(&res);
+    web_reply(fd, 200, "application/json", res.p ? res.p : "{}", res.p ? res.n : 2);
+  } else if (!strcmp(method, "POST") && !strncmp(path, "/api/", 5)) {
+    /* Browsers only send this header from the page itself, so other web
+     * sites can't change the queue behind your back. */
+    const char *a = path + 5, *err = NULL;
+    int forbidden = !strcasestr(req, "\nx-ps5dl:");
+    sb_add(&res, "{\"ok\":true", 10);
+    if (forbidden)
+      err = "Missing X-PS5DL header.";
+    else if (!strcmp(a, "add"))
+      err = web_add(body, &res);
+    else if (!strcmp(a, "relink"))
+      err = web_relink(body);
+    else if (!strcmp(a, "remove"))
+      err = web_remove(body);
+    else if (!strcmp(a, "clear"))
+      err = web_clear(&res);
+    else if (!strcmp(a, "skip"))
+      err = busy_job() < 0 ? "Nothing is downloading right now." : touch(p_skip);
+    else if (!strcmp(a, "pause"))
+      err = touch(p_stop);
+    else if (!strcmp(a, "resume"))
+      unlink(p_stop);
+    else
+      err = "Unknown action.";
+    if (err) {
+      res.n = 0;
+      sb_add(&res, "{", 1);
+      sb_json(&res, "error", err);
+    }
+    sb_add(&res, "}", 1);
+    web_reply(fd, !err ? 200 : forbidden ? 403 : 400, "application/json", res.p ? res.p : "{}",
+              res.p ? res.n : 2);
+  } else {
+    web_reply(fd, 404, "text/plain", "not found\n", 10);
+  }
+  free(res.p);
+  free(req);
+}
+
+/* The address other devices reach the PS5 on (the one with the default route). */
+static void local_ip(char *out, size_t sz) {
+  snprintf(out, sz, "<PS5 IP>");
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
+  if (s < 0) return;
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_port = htons(53);
+  inet_pton(AF_INET, "1.1.1.1", &a.sin_addr);
+  socklen_t l = sizeof a;
+  if (!connect(s, (struct sockaddr *)&a, sizeof a) && !getsockname(s, (struct sockaddr *)&a, &l))
+    inet_ntop(AF_INET, &a.sin_addr, out, (socklen_t)sz);
+  close(s);
+}
+
+static void *web_thread(void *arg) {
+  (void)arg;
+  int s = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_port = htons(WEB_PORT);
+  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (s >= 0) setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a) || listen(s, 8)) {
+    logmsg("web page unavailable: port %d: %s", WEB_PORT, strerror(errno));
+    if (s >= 0) close(s);
+    return NULL;
+  }
+  char ip[64];
+  local_ip(ip, sizeof ip);
+  logmsg("web page: http://%s:%d", ip, WEB_PORT);
+  notify("ps5dl is running.\nOpen http://%s:%d on your phone to add downloads.", ip, WEB_PORT);
+  for (;;) {
+    int c = accept(s, NULL, NULL);
+    if (c < 0) {
+      sleep_s(0.2);
+      continue;
+    }
+    struct timeval tv = {5, 0};
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    web_handle(c);
+    close(c);
+  }
+  return NULL;
+}
+
 /* -------------------------------------------------------------- main -- */
 
 int main(int argc, char **argv) {
@@ -1511,6 +2027,7 @@ int main(int argc, char **argv) {
       if (lf) fclose(lf);
     }
   }
+  signal(SIGPIPE, SIG_IGN); /* a closed connection is an error, not the end */
   logmsg("ps5dl " VERSION " starting");
 
   /* an old-style single job.txt becomes a queue entry */
@@ -1557,27 +2074,57 @@ int main(int argc, char **argv) {
   int perr = mbedtls_x509_crt_parse(&g_ca, ps5dl_cacert, ps5dl_cacert_len);
   if (perr < 0) logmsg("warning: CA bundle parse error %d", perr);
 
-  pthread_t st;
+  pthread_t st, web;
   pthread_create(&st, NULL, status_thread, NULL);
+  pthread_create(&web, NULL, web_thread, NULL);
 
-  int done = 0, failed = 0, skipped = 0, expired = 0;
+  /* Runs until the PS5 restarts: works through the queue, then waits for more. */
+  int done = 0, failed = 0, skipped = 0, expired = 0, paused = 0, idle_expired = -1;
   for (;;) {
+    if (file_exists(p_stop)) {
+      if (!paused) {
+        paused = 1;
+        g_jobid[0] = 0;
+        g_out[0] = 0;
+        G.done = G.total = 0;
+        status_msg("stopped", "paused; resume to continue");
+      }
+      sleep_s(1);
+      continue;
+    }
+    if (paused) {
+      paused = 0;
+      logmsg("resuming");
+      status_msg("idle", "");
+    }
     int num = -1;
     scan_queue(".job", -1, &num);
     if (num < 0) {
-      /* queue empty: wait a little in case another game is being added */
+      unlink(p_skip); /* nothing to skip */
       g_jobid[0] = 0;
       g_out[0] = 0;
       G.done = G.total = 0;
       g_pending = 0;
-      int waiting_expired = scan_queue(".expired", -1, NULL);
-      status_msg("idle", "%s",
-                 waiting_expired ? "some games are waiting for a fresh link (relink them)" : "");
-      for (int i = 0; i < 20 && num < 0 && !file_exists(p_stop); i++) {
-        sleep_s(1);
-        scan_queue(".job", -1, &num);
+      int still_expired = scan_queue(".expired", -1, NULL);
+      if (done + failed + skipped + expired) {
+        status_msg("finished", "queue finished: %d done, %d failed, %d skipped%s", done, failed,
+                   skipped,
+                   still_expired ? ", some waiting for a fresh link (relink them)" : "");
+        logmsg("queue finished: %d done, %d failed, %d skipped, %d moved aside (expired), %d "
+               "still waiting for a link", done, failed, skipped, expired, still_expired);
+        if (still_expired)
+          notify("ps5dl: queue finished. %d game(s) still need a fresh link.", still_expired);
+        else
+          notify("ps5dl: queue finished (%d done)", done);
+        done = failed = skipped = expired = 0;
+      } else if (strcmp(g_state, "finished") &&
+                 (strcmp(g_state, "idle") || still_expired != idle_expired)) {
+        status_msg("idle", "%s",
+                   still_expired ? "some games are waiting for a fresh link (relink them)" : "");
       }
-      if (num < 0) break;
+      idle_expired = still_expired;
+      sleep_s(1);
+      continue;
     }
     int r = run_job(num);
     if (r == R_DONE) {
@@ -1598,25 +2145,8 @@ int main(int argc, char **argv) {
       job_move(num, ".expired");
       expired++;
     } else {
-      status_msg("stopped", "stopped; run resume to continue");
-      logmsg("stopped by request");
-      notify("ps5dl: stopped. Progress is kept.");
-      return 0;
+      logmsg("paused by request");
+      notify("ps5dl: paused. Progress is kept.");
     }
   }
-  int still_expired = scan_queue(".expired", -1, NULL);
-  if (file_exists(p_stop)) {
-    status_msg("stopped", "stopped");
-    return 0;
-  }
-  status_msg("finished", "queue finished: %d done, %d failed, %d skipped%s", done, failed,
-             skipped,
-             still_expired ? ", some waiting for a fresh link (relink them)" : "");
-  logmsg("queue finished: %d done, %d failed, %d skipped, %d moved aside (expired), %d still "
-         "waiting for a link", done, failed, skipped, expired, still_expired);
-  if (still_expired)
-    notify("ps5dl: queue finished. %d game(s) still need a fresh link.", still_expired);
-  else
-    notify("ps5dl: queue finished (%d done)", done);
-  return 0;
 }

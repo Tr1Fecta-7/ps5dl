@@ -236,6 +236,13 @@ def send_payload(args):
 
 def ensure_running(ps5, args, quiet=False):
     if is_running(ps5):
+        # payload 2.1+ stays loaded while paused, until the stop file goes
+        paused = status(ps5).get("state") == "stopped"
+        ps5.delete(f"{BASE}/stop")
+        for _ in range(10):
+            if not paused or status(ps5).get("state") != "stopped":
+                break
+            time.sleep(0.5)
         return False
     ps5.delete(f"{BASE}/stop")
     ps5.delete(f"{BASE}/skip")
@@ -333,7 +340,7 @@ def watch(ps5, args, follow_job=None, request=None):
                     print(f"\n  Job {shown_job}: {result}", flush=True)
                     shown_job = None
                 extra = f" Note: {st['msg']}" if st.get("msg") else ""
-                print(f"\n  Queue empty - the PS5 waits 20 s for more games.{extra}", flush=True)
+                print(f"\n  Queue empty - the PS5 waits for more games.{extra}", flush=True)
             elif state in ("finished", "stopped"):
                 if shown_job:
                     prev = [e for n, e, _ in queue_entries(ps5) if n == int(shown_job)]
@@ -430,7 +437,9 @@ def cmd_queue(args):
     ps5 = connect_ps5(args)
     st = status(ps5)
     running = is_running(ps5, wait=2.0)
-    print(f"  Downloader on the PS5: {'running' if running else 'not running'}")
+    state = "paused" if running and st.get("state") == "stopped" else \
+        "running" if running else "not running"
+    print(f"  Downloader on the PS5: {state}")
     print_queue(ps5, st if running else {})
 
 
@@ -481,7 +490,7 @@ def cmd_stop(args):
 def cmd_resume(args):
     ps5 = connect_ps5(args)
     if ensure_running(ps5, args) is False:
-        print("  The downloader is already running.")
+        print("  The downloader is running.")
     if args.no_watch:
         return 0
     try:
@@ -493,11 +502,14 @@ def cmd_resume(args):
 
 def cmd_clear(args):
     ps5 = connect_ps5(args)
-    if args.all and is_running(ps5, wait=2.0):
+    def working():  # payload 2.1+ stays loaded while paused ("stopped")
+        return is_running(ps5, wait=2.0) and status(ps5).get("state") != "stopped"
+
+    if args.all and working():
         ps5.put(f"{BASE}/stop", b"stop\n")
         print("  Stopping the current download first...", flush=True)
         for _ in range(30):
-            if not is_running(ps5, wait=2.0):
+            if not working():
                 break
         else:
             sys.exit("  The PS5 didn't stop in time; try again in a moment.")
